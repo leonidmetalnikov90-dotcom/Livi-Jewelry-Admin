@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FAF9F6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Livi Jewelry — Кабинет</title>
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <!-- Экран входа -->
+  <section id="loginView" class="login-view hidden" aria-label="Вход в кабинет">
+    <div class="login-card">
+      <div class="brand-mark">LIVI JEWELRY</div>
+      <h1 class="login-title">Кабинет мастера</h1>
+      <p class="login-subtitle">Введите пароль, чтобы добавлять украшения и управлять каталогом livijewelry.kz</p>
+
+      <form id="loginForm" class="login-form" novalidate>
+        <label class="field-label" for="passwordInput">Пароль</label>
+        <div class="password-wrap">
+          <input
+            id="passwordInput"
+            name="password"
+            type="password"
+            class="text-input"
+            placeholder="Введите пароль"
+            autocomplete="current-password"
+            required
+          >
+          <button type="button" id="togglePasswordBtn" class="icon-btn-inline" aria-label="Показать пароль">
+            Показать
+          </button>
+        </div>
+
+        <div id="loginError" class="inline-alert error hidden" role="alert"></div>
+
+        <button type="submit" id="loginSubmitBtn" class="btn-primary full-width">
+          Войти в кабинет
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Основной интерфейс кабинета -->
+  <div id="appShell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="topbar-brand">
+          <span class="brand-name">LIVI JEWELRY</span>
+          <a class="site-link" href="https://livijewelry.kz" target="_blank" rel="noopener">livijewelry.kz ↗</a>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" id="syncBtn" class="btn-ghost btn-sm" title="Синхронизировать с GitHub">
+            ↻ Обновить
+          </button>
+          <button type="button" id="logoutBtn" class="btn-ghost btn-sm">
+            Выйти
+          </button>
+        </div>
+      </div>
+
+      <div id="publishBar" class="publish-bar state-idle" role="status" aria-live="polite">
+        <span class="publish-dot" aria-hidden="true"></span>
+        <span id="publishText" class="publish-text">Готово к работе</span>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Вкладка: Добавление товара -->
+      <section id="tabAdd" class="tab-panel" aria-label="Добавить товар">
+        <div class="section-head">
+          <h1>Новое украшение</h1>
+          <p class="section-hint">Загрузите фото с телефона и укажите название с ценой — сайт обновится сам.</p>
+        </div>
+
+        <form id="addProductForm" class="add-form" novalidate>
+          <!-- Блок фото -->
+          <div class="card-block">
+            <div class="block-header">
+              <span class="block-title">Фотографии</span>
+              <span class="block-meta">JPG, PNG, WebP, HEIC (iPhone)</span>
+            </div>
+
+            <div id="photoGrid" class="photo-grid">
+              <label for="photoInput" class="photo-add-tile" id="photoAddTile">
+                <span class="photo-add-plus">+</span>
+                <span class="photo-add-label">Выбрать фото</span>
+                <span class="photo-add-sub">Галерея или камера</span>
+              </label>
+            </div>
+            <input
+              id="photoInput"
+              type="file"
+              accept="image/*,.heic,.heif"
+              multiple
+              class="sr-only"
+            >
+            <p class="micro-hint">Первое фото станет главным на сайте. Нажмите на фото, чтобы сделать его главным.</p>
+          </div>
+
+          <!-- Переключатель режима ввода -->
+          <div class="card-block">
+            <div class="segmented" role="tablist" aria-label="Способ заполнения">
+              <button
+                type="button"
+                id="modeLineBtn"
+                class="seg-btn active"
+                role="tab"
+                aria-selected="true"
+              >
+                Одной строкой
+              </button>
+              <button
+                type="button"
+                id="modeFieldsBtn"
+                class="seg-btn"
+                role="tab"
+                aria-selected="false"
+              >
+                По полям
+              </button>
+            </div>
+
+            <!-- Режим 1: Одной строкой -->
+            <div id="modeLinePanel" class="mode-panel">
+              <label class="field-label" for="quickLineInput">Название и цена</label>
+              <textarea
+                id="quickLineInput"
+                class="text-input textarea-input"
+                rows="3"
+                placeholder="Например: Колье из агата 35.000 тг&#10;Или комплект: Колье из агата 25.000 тг, браслет 10.000 тг, серьги 8.000 тг"
+              ></textarea>
+
+              <div class="example-chips">
+                <button type="button" class="chip-btn" data-example="Колье из агата 35.000 тг">Колье 35.000 тг</button>
+                <button type="button" class="chip-btn" data-example="Колье из жемчуга 28.000 тг, серьги 12.000 тг">Комплект</button>
+                <button type="button" class="chip-btn" data-example="Браслет из малахита 18.000 тг (под заказ)">Под заказ</button>
+              </div>
+
+              <div id="linePreviewBox" class="line-preview hidden">
+                <div class="preview-head">
+                  <span class="preview-badge" id="previewCategoryBadge">Колье</span>
+                  <span class="preview-badge badge-preorder hidden" id="previewPreorderBadge">Под заказ</span>
+                </div>
+                <div class="preview-title" id="previewTitleText"></div>
+                <div class="preview-price" id="previewPriceText"></div>
+                <ul class="preview-elements hidden" id="previewElementsList"></ul>
+                <button type="button" id="copyToFieldsBtn" class="btn-link">
+                  Уточнить по полям →
+                </button>
+              </div>
+              <div id="lineParseError" class="inline-alert warn hidden"></div>
+            </div>
+
+            <!-- Режим 2: Отдельные поля -->
+            <div id="modeFieldsPanel" class="mode-panel hidden">
+              <div class="field-group">
+                <label class="field-label" for="titleInput">Название *</label>
+                <input
+                  id="titleInput"
+                  type="text"
+                  class="text-input"
+                  placeholder="Например: Колье из агата"
+                >
+              </div>
+
+              <div class="field-row-2">
+                <div class="field-group">
+                  <label class="field-label" for="priceInput">Цена (₸) *</label>
+                  <input
+                    id="priceInput"
+                    type="number"
+                    inputmode="numeric"
+                    min="500"
+                    step="100"
+                    class="text-input"
+                    placeholder="35000"
+                  >
+                </div>
+
+                <div class="field-group">
+                  <label class="field-label" for="categorySelect">Категория *</label>
+                  <select id="categorySelect" class="text-input select-input">
+                    <option value="Necklaces">Колье</option>
+                    <option value="Earrings">Серьги</option>
+                    <option value="Bracelets">Браслеты</option>
+                    <option value="Sets">Комплекты</option>
+                    <option value="Lariats">Сотуары</option>
+                    <option value="Chains">Цепи</option>
+                    <option value="Rings">Кольца</option>
+                  </select>
+                </div>
+              </div>
+
+              <label class="switch-row" for="preorderCheckbox">
+                <span>
+                  <strong>Под заказ</strong>
+                  <small>Добавит пометку «(под заказ)» на сайт и в Kaspi</small>
+                </span>
+                <input id="preorderCheckbox" type="checkbox" class="toggle-input">
+              </label>
+
+              <div id="bundleEditorBlock" class="bundle-editor hidden">
+                <div class="bundle-head">
+                  <span class="field-label">Состав комплекта (необязательно)</span>
+                  <button type="button" id="addBundleItemBtn" class="btn-ghost btn-sm">+ Элемент</button>
+                </div>
+                <div id="bundleRows" class="bundle-rows"></div>
+              </div>
+
+              <details class="extra-details">
+                <summary>Дополнительно: материалы и описание</summary>
+                <div class="field-group">
+                  <label class="field-label" for="materialsInput">Материалы (через запятую)</label>
+                  <input
+                    id="materialsInput"
+                    type="text"
+                    class="text-input"
+                    placeholder="Определяются автоматически из названия"
+                  >
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="descriptionInput">Комментарий / описание</label>
+                  <textarea
+                    id="descriptionInput"
+                    rows="2"
+                    class="text-input textarea-input"
+                    placeholder="Необязательно — стандартное описание подставится автоматически"
+                  ></textarea>
+                </div>
+              </details>
+            </div>
+
+            <!-- Переключатель Под заказ (для режима одной строкой тоже удобно продублировать) -->
+            <label id="linePreorderRow" class="switch-row" for="linePreorderCheckbox">
+              <span>
+                <strong>Под заказ</strong>
+                <small>Отметить товар как изготавливаемый под заказ</small>
+              </span>
+              <input id="linePreorderCheckbox" type="checkbox" class="toggle-input">
+            </label>
+          </div>
+
+          <div id="addFormError" class="inline-alert error hidden" role="alert"></div>
+
+          <button type="submit" id="publishProductBtn" class="btn-primary full-width btn-lg">
+            Опубликовать на сайте
+          </button>
+        </form>
+      </section>
+
+      <!-- Вкладка: Каталог -->
+      <section id="tabCatalog" class="tab-panel hidden" aria-label="Управление каталогом">
+        <div class="catalog-sticky-controls">
+          <div class="search-box">
+            <input
+              id="searchInput"
+              type="search"
+              class="text-input search-input"
+              placeholder="Поиск по названию, артикулу, камню..."
+            >
+            <button type="button" id="clearSearchBtn" class="search-clear hidden" aria-label="Очистить поиск">×</button>
+          </div>
+
+          <div class="filter-pills" role="tablist" aria-label="Фильтр наличия">
+            <button type="button" class="filter-pill active" data-status="all">
+              Все <span id="countAll">0</span>
+            </button>
+            <button type="button" class="filter-pill" data-status="in_stock">
+              В наличии <span id="countInStock">0</span>
+            </button>
+            <button type="button" class="filter-pill" data-status="sold">
+              Продано <span id="countSold">0</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="catalogList" class="catalog-list"></div>
+        <div id="catalogEmpty" class="empty-state hidden">
+          Ничего не найдено по вашему запросу.
+        </div>
+      </section>
+    </main>
+
+    <!-- Нижняя мобильная навигация -->
+    <nav class="bottom-nav" aria-label="Разделы кабинета">
+      <button type="button" id="navAddBtn" class="bottom-nav-btn active" data-tab="add">
+        <span class="nav-icon">＋</span>
+        <span class="nav-label">Добавить</span>
+      </button>
+      <button type="button" id="navCatalogBtn" class="bottom-nav-btn" data-tab="catalog">
+        <span class="nav-icon">◈</span>
+        <span class="nav-label">Каталог</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Модалка: Похожий товар (защита от дубликатов) -->
+  <div id="duplicateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dupModalTitle">
+    <div class="modal-sheet">
+      <h2 id="dupModalTitle" class="modal-title">Похожий товар уже в каталоге</h2>
+      <p id="dupReasonText" class="modal-subtitle"></p>
+
+      <div id="dupExistingCard" class="dup-card"></div>
+
+      <div class="modal-actions">
+        <button type="button" id="dupCancelBtn" class="btn-secondary">Отмена</button>
+        <button type="button" id="dupForceBtn" class="btn-primary">Добавить всё равно</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка: Изменить цену -->
+  <div id="priceModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="priceModalTitle">
+    <div class="modal-sheet">
+      <h2 id="priceModalTitle" class="modal-title">Изменить цену</h2>
+      <p id="priceModalProduct" class="modal-subtitle"></p>
+      <form id="priceModalForm">
+        <label class="field-label" for="modalPriceInput">Новая цена (₸)</label>
+        <input
+          id="modalPriceInput"
+          type="number"
+          inputmode="numeric"
+          min="500"
+          step="100"
+          class="text-input price-big-input"
+          required
+        >
+        <div class="modal-actions">
+          <button type="button" id="priceCancelBtn" class="btn-secondary">Отмена</button>
+          <button type="submit" class="btn-primary">Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модалка: Удалить товар -->
+  <div id="deleteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+    <div class="modal-sheet">
+      <h2 id="deleteModalTitle" class="modal-title">Удалить товар с сайта?</h2>
+      <p id="deleteModalProduct" class="modal-subtitle"></p>
+      <div class="modal-actions">
+        <button type="button" id="deleteCancelBtn" class="btn-secondary">Отмена</button>
+        <button type="button" id="deleteConfirmBtn" class="btn-danger">Удалить</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

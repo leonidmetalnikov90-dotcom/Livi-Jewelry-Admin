@@ -1,0 +1,16 @@
+{
+  "name": "Livi Jewelry — Кабинет",
+  "short_name": "Livi Admin",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F6",
+  "theme_color": "#141312",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
