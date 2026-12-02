@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
+
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("image/svg+xml", ".svg")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
