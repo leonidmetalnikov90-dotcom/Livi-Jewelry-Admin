@@ -149,7 +149,7 @@ def test_end_to_end_api_with_git_remote_and_generators(tmp_path: Path) -> None:
         assert forced.status_code == 202
         assert app.state.coordinator.wait_until_idle(timeout=30)
 
-        # 5. Mark sold, update price, and delete
+        # 5. Mark sold, update price, update images, and delete
         sold_res = client.post(f"/api/products/{pid}/stock", json={"in_stock": False})
         assert sold_res.status_code == 202
         assert app.state.coordinator.wait_until_idle(timeout=30)
@@ -157,6 +157,32 @@ def test_end_to_end_api_with_git_remote_and_generators(tmp_path: Path) -> None:
         price_res = client.patch(f"/api/products/{pid}/price", json={"price": 39000})
         assert price_res.status_code == 202
         assert app.state.coordinator.wait_until_idle(timeout=30)
+
+        # Add a second photo via PATCH /api/products/{pid}/images and promote it to primary
+        second_heic = _make_heic_bytes((200, 220, 240), (30, 60, 120))
+        cur_list = client.get("/api/products").json()
+        cur_prod = next(item for item in cur_list["products"] if item["id"] == pid)
+        old_img = cur_prod["image"]
+
+        bad_img_res = client.patch(
+            f"/api/products/{pid}/images",
+            data={"layout_json": json.dumps([])},
+        )
+        assert bad_img_res.status_code == 400
+
+        img_res = client.patch(
+            f"/api/products/{pid}/images",
+            data={"layout_json": json.dumps(["new:0", f"existing:{old_img}"])},
+            files=[("files", ("IMG_002.HEIC", second_heic, "image/heic"))],
+        )
+        assert img_res.status_code == 202
+        assert app.state.coordinator.wait_until_idle(timeout=30)
+
+        updated_list = client.get("/api/products").json()
+        updated_prod = next(item for item in updated_list["products"] if item["id"] == pid)
+        assert len(updated_prod["images"]) == 2
+        assert updated_prod["image"] == updated_prod["images"][0]
+        assert updated_prod["images"][1] == old_img
 
         # Filter check
         sold_list = client.get("/api/products?status=sold").json()

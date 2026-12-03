@@ -13,6 +13,7 @@ from app.catalog import (
     delete_product,
     load_products,
     set_product_stock,
+    update_product_images,
     update_product_price,
 )
 
@@ -143,3 +144,52 @@ def test_stock_price_and_delete_cleanup(tmp_path: Path) -> None:
 
     excl = json.loads((repo / "excluded_products.json").read_text(encoding="utf-8"))
     assert "drive_abc_123" in excl["drive_ids"]
+
+
+def test_update_product_images_add_reorder_and_remove(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    img_1 = _img_bytes((240, 230, 220), (140, 90, 40))
+    img_2 = _img_bytes((220, 230, 240), (40, 90, 140))
+    img_3 = _img_bytes((210, 240, 210), (40, 140, 90))
+
+    p = add_product(
+        repo,
+        image_files=[img_1],
+        title="Браслет из жемчуга",
+        category="Bracelets",
+        price=25000,
+    )
+    first_rel = p["image"]
+    assert "images" not in p
+
+    # Add two new photos and promote new:1 to primary
+    updated = update_product_images(
+        repo,
+        p["id"],
+        layout=["new:1", f"existing:{first_rel}", "new:0"],
+        new_image_files=[img_2, img_3],
+    )
+    assert len(updated["images"]) == 3
+    assert updated["image"] == updated["images"][0]
+    assert updated["images"][1] == first_rel
+    for rel in updated["images"]:
+        assert (repo / rel).exists()
+        assert (repo / rel.replace(".webp", "-400w.webp")).exists()
+        assert (repo / rel.replace(".webp", "-750w.webp")).exists()
+
+    # Remove the original first_rel and keep only the newest primary photo
+    newest_primary = updated["image"]
+    kept_one = update_product_images(
+        repo,
+        p["id"],
+        layout=[f"existing:{newest_primary}"],
+        new_image_files=[],
+    )
+    assert kept_one["image"] == newest_primary
+    assert "images" not in kept_one
+    assert not (repo / first_rel).exists()
+    assert not (repo / first_rel.replace(".webp", "-400w.webp")).exists()
+
+    # Cannot delete the last remaining photo
+    with pytest.raises(ValueError):
+        update_product_images(repo, p["id"], layout=["existing:assets/nonexistent.webp"], new_image_files=[])

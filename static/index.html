@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=2">
 </head>
 <body>
   <!-- Экран входа -->
@@ -341,6 +341,36 @@
     </div>
   </div>
 
+  <!-- Модалка: Фотографии товара -->
+  <div id="photosModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="photosModalTitle">
+    <div class="modal-sheet modal-sheet--photos">
+      <h2 id="photosModalTitle" class="modal-title">Фотографии товара</h2>
+      <p id="photosModalProduct" class="modal-subtitle"></p>
+
+      <div id="editPhotoGrid" class="photo-grid">
+        <label for="editPhotoInput" class="photo-add-tile" id="editPhotoAddTile">
+          <span class="photo-add-plus">+</span>
+          <span class="photo-add-label">Добавить фото</span>
+          <span class="photo-add-sub">Галерея или камера</span>
+        </label>
+      </div>
+      <input
+        id="editPhotoInput"
+        type="file"
+        accept="image/*,.heic,.heif"
+        multiple
+        class="sr-only"
+      >
+      <p class="micro-hint">Первое фото — главное на сайте. Нажмите на фото, чтобы сделать его главным.</p>
+      <div id="photosError" class="inline-alert error hidden" role="alert"></div>
+
+      <div class="modal-actions modal-actions-photos">
+        <button type="button" id="photosCancelBtn" class="btn-secondary">Отмена</button>
+        <button type="button" id="photosSaveBtn" class="btn-primary">Сохранить фото</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Модалка: Удалить товар -->
   <div id="deleteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
     <div class="modal-sheet">
@@ -355,6 +385,6 @@
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v=2" defer></script>
 </body>
 </html>

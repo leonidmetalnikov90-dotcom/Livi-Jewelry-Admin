@@ -25,6 +25,7 @@ from app.catalog import (
     load_products,
     serialize_product_summary,
     set_product_stock,
+    update_product_images,
     update_product_price,
 )
 from app.config import Settings, load_settings
@@ -49,6 +50,24 @@ class StockUpdateRequest(BaseModel):
 
 class PriceUpdateRequest(BaseModel):
     price: int = Field(..., gt=0, le=100_000_000)
+
+
+async def _read_and_validate_images(files: list[UploadFile]) -> list[bytes]:
+    image_bytes_list: list[bytes] = []
+    for f in files:
+        raw = await f.read()
+        if not raw:
+            continue
+        try:
+            with open_image_bytes(raw) as _:
+                pass
+        except Exception:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Файл «{f.filename or 'photo'}» не является корректным изображением (JPG, PNG, WebP, HEIC).",
+            )
+        image_bytes_list.append(raw)
+    return image_bytes_list
 
 
 def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
@@ -226,20 +245,7 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
         if not files:
             raise HTTPException(status_code=400, detail="Добавьте хотя бы одну фотографию.")
 
-        image_bytes_list: list[bytes] = []
-        for f in files:
-            raw = await f.read()
-            if not raw:
-                continue
-            try:
-                with open_image_bytes(raw) as _:
-                    pass
-            except Exception:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Файл «{f.filename or 'photo'}» не является корректным изображением (JPG, PNG, WebP, HEIC).",
-                )
-            image_bytes_list.append(raw)
+        image_bytes_list = await _read_and_validate_images(files)
 
         if not image_bytes_list:
             raise HTTPException(status_code=400, detail="Добавьте хотя бы одну фотографию.")
@@ -371,6 +377,56 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
             return f"Обновлена цена: {updated.get('title', product_id)} -> {payload.price} тг"
 
         pub_status = coordinator.enqueue_mutation(f"цена «{title}»", _mutate)
+        return {"ok": True, "publish": pub_status}
+
+    @app.patch("/api/products/{product_id}/images", status_code=202, dependencies=[Depends(require_auth)])
+    async def change_product_images(
+        product_id: str,
+        layout_json: str = Form(""),
+        files: list[UploadFile] = File(default=[]),
+    ) -> dict[str, Any]:
+        new_image_bytes = await _read_and_validate_images(files)
+        layout: list[str] = []
+        if layout_json.strip():
+            try:
+                raw_layout = json.loads(layout_json)
+                if not isinstance(raw_layout, list) or not all(isinstance(x, str) for x in raw_layout):
+                    raise ValueError("invalid layout")
+                layout = raw_layout
+            except Exception:
+                raise HTTPException(status_code=400, detail="Некорректный формат списка фотографий.")
+
+        if not layout and not new_image_bytes:
+            raise HTTPException(status_code=400, detail="Выберите хотя бы одну фотографию.")
+
+        coordinator.ensure_ready_for_read()
+        with coordinator.repo_lock:
+            products = load_products(settings.site_repo_dir)
+            target = next((p for p in products if p.get("id") == product_id), None)
+            if not target:
+                raise HTTPException(status_code=404, detail="Товар не найден")
+            title = target.get("title", product_id)
+            if layout:
+                existing_set = set()
+                if target.get("image"):
+                    existing_set.add(str(target["image"]).strip().lstrip("/"))
+                for ex in target.get("images") or []:
+                    if ex:
+                        existing_set.add(str(ex).strip().lstrip("/"))
+                has_valid = any(
+                    (tok.startswith("existing:") and tok[len("existing:"):].strip().lstrip("/") in existing_set)
+                    or (tok.startswith("new:") and tok[len("new:"):].strip().isdigit() and 0 <= int(tok[len("new:"):].strip()) < len(new_image_bytes))
+                    for tok in layout
+                )
+                if not has_valid:
+                    raise HTTPException(status_code=400, detail="У товара должна остаться хотя бы одна фотография.")
+
+        def _mutate(repo_dir: Path) -> str:
+            updated = update_product_images(repo_dir, product_id, layout, new_image_bytes)
+            count = len(updated.get("images") or ([updated["image"]] if updated.get("image") else []))
+            return f"Обновлены фото ({count} шт.): {updated.get('title', product_id)}"
+
+        pub_status = coordinator.enqueue_mutation(f"фото «{title}»", _mutate)
         return {"ok": True, "publish": pub_status}
 
     @app.delete("/api/products/{product_id}", status_code=202, dependencies=[Depends(require_auth)])

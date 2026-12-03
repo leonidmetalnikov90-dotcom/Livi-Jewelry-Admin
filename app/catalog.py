@@ -285,6 +285,56 @@ def find_duplicate_candidate(
     return None
 
 
+def _save_unique_product_image(
+    assets_dir: Path,
+    slug: str,
+    price: int,
+    suffix_index: int,
+    raw_img: bytes,
+) -> str:
+    suffix = "" if suffix_index == 0 else f"-{suffix_index + 1}"
+    candidate_name = f"{slug}-{price}{suffix}.webp"
+    dst_path = assets_dir / candidate_name
+    counter = 1
+    while dst_path.exists():
+        candidate_name = f"{slug}-{price}{suffix}-{counter}.webp"
+        dst_path = assets_dir / candidate_name
+        counter += 1
+    save_product_webp_variants(raw_img, dst_path)
+    return f"assets/{candidate_name}"
+
+
+def _get_product_image_list(p: dict[str, Any]) -> list[str]:
+    seen: list[str] = []
+    primary = str(p.get("image") or "").strip().lstrip("/")
+    if primary:
+        seen.append(primary)
+    for extra in p.get("images") or []:
+        rel = str(extra or "").strip().lstrip("/")
+        if rel and rel not in seen:
+            seen.append(rel)
+    return seen
+
+
+def _cleanup_unused_assets(
+    repo_dir: Path,
+    candidate_assets: list[str],
+    remaining_products: list[dict[str, Any]],
+) -> None:
+    used_assets: set[str] = set()
+    for prod in remaining_products:
+        for rel in _get_product_image_list(prod):
+            used_assets.add(rel)
+
+    for rel in candidate_assets:
+        clean_rel = rel.lstrip("/")
+        if clean_rel and clean_rel not in used_assets:
+            for deriv in _asset_derivatives(clean_rel):
+                fpath = repo_dir / deriv
+                if fpath.exists():
+                    fpath.unlink()
+
+
 def add_product(
     repo_dir: Path,
     *,
@@ -350,16 +400,9 @@ def add_product(
 
     saved_rel_paths: list[str] = []
     for idx, raw_img in enumerate(image_files):
-        suffix = "" if idx == 0 else f"-{idx + 1}"
-        candidate_name = f"{slug}-{effective_price}{suffix}.webp"
-        dst_path = assets_dir / candidate_name
-        counter = 1
-        while dst_path.exists():
-            candidate_name = f"{slug}-{effective_price}{suffix}-{counter}.webp"
-            dst_path = assets_dir / candidate_name
-            counter += 1
-        save_product_webp_variants(raw_img, dst_path)
-        saved_rel_paths.append(f"assets/{candidate_name}")
+        saved_rel_paths.append(
+            _save_unique_product_image(assets_dir, slug, effective_price, idx, raw_img)
+        )
 
     mats = [m.strip() for m in (materials or []) if m.strip()]
     if not mats:
@@ -455,6 +498,78 @@ def update_product_price(repo_dir: Path, product_id: str, new_price: int) -> dic
     raise ProductNotFoundError(f"Товар {product_id} не найден")
 
 
+def update_product_images(
+    repo_dir: Path,
+    product_id: str,
+    layout: list[str],
+    new_image_files: list[bytes],
+) -> dict[str, Any]:
+    products = load_products(repo_dir)
+    target: Optional[dict[str, Any]] = None
+    for p in products:
+        if p.get("id") == product_id:
+            target = p
+            break
+    if target is None:
+        raise ProductNotFoundError(f"Товар {product_id} не найден")
+
+    old_images = _get_product_image_list(target)
+    old_set = set(old_images)
+
+    effective_layout = list(layout)
+    if not effective_layout:
+        effective_layout = [f"existing:{rel}" for rel in old_images] + [
+            f"new:{idx}" for idx in range(len(new_image_files))
+        ]
+
+    slug = str(target.get("seo_slug") or slugify(str(target.get("title") or product_id)))
+    price = max(1, int(target.get("price") or 1000))
+    assets_dir = repo_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    final_images: list[str] = []
+    saved_new_cache: dict[int, str] = {}
+    next_suffix_idx = len(old_images)
+
+    for token in effective_layout:
+        if token.startswith("existing:"):
+            rel = token[len("existing:") :].strip().lstrip("/")
+            if rel in old_set and (repo_dir / rel).exists() and rel not in final_images:
+                final_images.append(rel)
+        elif token.startswith("new:"):
+            idx_str = token[len("new:") :].strip()
+            if not idx_str.isdigit():
+                continue
+            idx = int(idx_str)
+            if idx < 0 or idx >= len(new_image_files):
+                continue
+            if idx not in saved_new_cache:
+                saved_new_cache[idx] = _save_unique_product_image(
+                    assets_dir, slug, price, next_suffix_idx, new_image_files[idx]
+                )
+                next_suffix_idx += 1
+            rel = saved_new_cache[idx]
+            if rel not in final_images:
+                final_images.append(rel)
+
+    if not final_images:
+        raise ValueError("У товара должна остаться хотя бы одна фотография.")
+
+    target["image"] = final_images[0]
+    if len(final_images) > 1:
+        target["images"] = final_images
+    else:
+        target.pop("images", None)
+
+    save_products(repo_dir, products)
+
+    removed_candidates = [rel for rel in old_images if rel not in final_images]
+    if removed_candidates:
+        _cleanup_unused_assets(repo_dir, removed_candidates, products)
+
+    return target
+
+
 def _asset_derivatives(rel_path: str) -> list[str]:
     clean = rel_path.lstrip("/")
     p = Path(clean)
@@ -519,27 +634,8 @@ def delete_product(repo_dir: Path, product_id: str) -> dict[str, Any]:
             html_path.unlink()
 
     # Remove unused image files belonging to the deleted product
-    used_assets: set[str] = set()
-    for p in remaining:
-        if p.get("image"):
-            used_assets.add(p["image"].lstrip("/"))
-        for extra in p.get("images") or []:
-            if extra:
-                used_assets.add(extra.lstrip("/"))
-
-    candidate_assets: list[str] = []
-    if target.get("image"):
-        candidate_assets.append(target["image"].lstrip("/"))
-    for extra in target.get("images") or []:
-        if extra and extra.lstrip("/") not in candidate_assets:
-            candidate_assets.append(extra.lstrip("/"))
-
-    for rel in candidate_assets:
-        if rel not in used_assets:
-            for deriv in _asset_derivatives(rel):
-                fpath = repo_dir / deriv
-                if fpath.exists():
-                    fpath.unlink()
+    candidate_assets = _get_product_image_list(target)
+    _cleanup_unused_assets(repo_dir, candidate_assets, remaining)
 
     return target
 

@@ -15,6 +15,8 @@
     publishPollTimer: null,
     lastPublishState: "idle",
     activePriceProduct: null,
+    activePhotosProduct: null,
+    editPhotos: [], // { id, kind: 'existing'|'new', relPath?, file?, previewUrl, fallbackUrl? }
     activeDeleteProduct: null,
     lastParsedLine: null,
     parseTimer: null,
@@ -228,12 +230,10 @@
     return "";
   }
 
-  function renderPhotoGrid() {
-    const grid = $("photoGrid");
-    const addTile = $("photoAddTile");
-    grid.querySelectorAll(".photo-thumb").forEach((el) => el.remove());
+  function renderManagedPhotoGrid({ gridEl, addTileEl, items, onMakePrimary, onRemove }) {
+    gridEl.querySelectorAll(".photo-thumb").forEach((el) => el.remove());
 
-    state.photos.forEach((item, idx) => {
+    items.forEach((item, idx) => {
       const tile = document.createElement("div");
       tile.className = `photo-thumb${idx === 0 ? " is-primary" : ""}`;
 
@@ -242,8 +242,13 @@
         img.src = item.previewUrl;
         img.alt = `Фото ${idx + 1}`;
         img.onerror = () => {
+          if (item.fallbackUrl && !item.fallbackUsed) {
+            item.fallbackUsed = true;
+            img.src = item.fallbackUrl;
+            return;
+          }
           // If native browser couldn't decode, fetch server WebP preview
-          if (!item.serverFetched) {
+          if (item.file && !item.serverFetched) {
             item.serverFetched = true;
             const fd = new FormData();
             fd.append("file", item.file);
@@ -262,7 +267,7 @@
       } else {
         const placeholder = document.createElement("div");
         placeholder.style.cssText = "padding:12px;font-size:11px;color:#6B665F;text-align:center;margin-top:45%";
-        placeholder.textContent = item.file.name || "HEIC фото";
+        placeholder.textContent = (item.file && item.file.name) || "HEIC фото";
         tile.appendChild(placeholder);
       }
 
@@ -275,11 +280,7 @@
 
       tile.addEventListener("click", (e) => {
         if (e.target.closest(".photo-remove")) return;
-        if (idx > 0) {
-          const [picked] = state.photos.splice(idx, 1);
-          state.photos.unshift(picked);
-          renderPhotoGrid();
-        }
+        if (idx > 0) onMakePrimary(idx);
       });
 
       const removeBtn = document.createElement("button");
@@ -287,14 +288,28 @@
       removeBtn.className = "photo-remove";
       removeBtn.setAttribute("aria-label", "Удалить фото");
       removeBtn.textContent = "×";
-      removeBtn.addEventListener("click", () => {
-        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-        state.photos.splice(idx, 1);
-        renderPhotoGrid();
-      });
+      removeBtn.addEventListener("click", () => onRemove(idx));
 
       tile.appendChild(removeBtn);
-      grid.insertBefore(tile, addTile);
+      gridEl.insertBefore(tile, addTileEl);
+    });
+  }
+
+  function renderPhotoGrid() {
+    renderManagedPhotoGrid({
+      gridEl: $("photoGrid"),
+      addTileEl: $("photoAddTile"),
+      items: state.photos,
+      onMakePrimary: (idx) => {
+        const [picked] = state.photos.splice(idx, 1);
+        state.photos.unshift(picked);
+        renderPhotoGrid();
+      },
+      onRemove: (idx) => {
+        const [removed] = state.photos.splice(idx, 1);
+        if (removed && removed.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+        renderPhotoGrid();
+      },
     });
   }
 
@@ -599,6 +614,7 @@
         const stockBtn = p.inStock
           ? `<button type="button" class="action-btn btn-sold" data-action="sold" data-id="${escapeHtml(p.id)}">Продано</button>`
           : `<button type="button" class="action-btn btn-restock" data-action="restock" data-id="${escapeHtml(p.id)}">Вернуть в наличие</button>`;
+        const photoCount = Array.isArray(p.images) && p.images.length ? p.images.length : p.image ? 1 : 0;
 
         return `
           <article class="product-card ${p.inStock ? "" : "is-sold"}">
@@ -622,6 +638,7 @@
             </div>
             <div class="product-actions">
               ${stockBtn}
+              <button type="button" class="action-btn" data-action="photos" data-id="${escapeHtml(p.id)}">Фото (${photoCount})</button>
               <button type="button" class="action-btn" data-action="price" data-id="${escapeHtml(p.id)}">Изменить цену</button>
               <button type="button" class="action-btn btn-del" data-action="delete" data-id="${escapeHtml(p.id)}" aria-label="Удалить">Удалить</button>
             </div>
@@ -670,6 +687,11 @@
       } finally {
         btn.disabled = false;
       }
+      return;
+    }
+
+    if (action === "photos") {
+      openPhotosModal(product);
       return;
     }
 
@@ -722,6 +744,152 @@
       showToast("Цена обновлена, публикуем...");
     } catch (err) {
       showToast(err.message || "Ошибка сети");
+    }
+  });
+
+  // Photos Modal
+  function renderEditPhotoGrid() {
+    renderManagedPhotoGrid({
+      gridEl: $("editPhotoGrid"),
+      addTileEl: $("editPhotoAddTile"),
+      items: state.editPhotos,
+      onMakePrimary: (idx) => {
+        const [picked] = state.editPhotos.splice(idx, 1);
+        state.editPhotos.unshift(picked);
+        renderEditPhotoGrid();
+      },
+      onRemove: (idx) => {
+        if (state.editPhotos.length <= 1) {
+          showToast("У товара должно остаться хотя бы одно фото");
+          return;
+        }
+        const [removed] = state.editPhotos.splice(idx, 1);
+        if (removed && removed.kind === "new" && removed.previewUrl) {
+          URL.revokeObjectURL(removed.previewUrl);
+        }
+        renderEditPhotoGrid();
+      },
+    });
+  }
+
+  function closePhotosModal() {
+    $("photosModal").classList.add("hidden");
+    state.editPhotos.forEach((item) => {
+      if (item.kind === "new" && item.previewUrl) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    });
+    state.editPhotos = [];
+    state.activePhotosProduct = null;
+    $("photosError").classList.add("hidden");
+  }
+
+  function openPhotosModal(product) {
+    state.activePhotosProduct = product;
+    $("photosModalProduct").textContent = product.title;
+    $("photosError").classList.add("hidden");
+
+    const existingList =
+      Array.isArray(product.images) && product.images.length
+        ? product.images
+        : product.image
+        ? [product.image]
+        : [];
+
+    state.editPhotos = existingList.map((rawPath, idx) => {
+      const cleanRel = String(rawPath).replace(/^\/+/, "");
+      const assetRel = cleanRel.replace(/^assets\//, "");
+      const thumbRel = assetRel.replace(/\.webp$/i, "-400w.webp");
+      return {
+        id: `ex_${idx}_${assetRel}`,
+        kind: "existing",
+        relPath: cleanRel,
+        previewUrl: `/site-assets/${encodeURIComponent(thumbRel)}`,
+        fallbackUrl: `/site-assets/${encodeURIComponent(assetRel)}`,
+      };
+    });
+
+    renderEditPhotoGrid();
+    $("photosModal").classList.remove("hidden");
+  }
+
+  $("editPhotoInput").addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    for (const file of files) {
+      const previewUrl = await resolvePreviewUrl(file);
+      state.editPhotos.push({
+        id: `new_${Date.now()}_${Math.random().toString(16).slice(2)}`,
+        kind: "new",
+        file,
+        previewUrl,
+      });
+    }
+    renderEditPhotoGrid();
+  });
+
+  $("photosCancelBtn").addEventListener("click", closePhotosModal);
+
+  $("photosSaveBtn").addEventListener("click", async () => {
+    const product = state.activePhotosProduct;
+    if (!product) return;
+    const errBox = $("photosError");
+    errBox.classList.add("hidden");
+
+    if (!state.editPhotos.length) {
+      errBox.textContent = "Добавьте хотя бы одну фотографию.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+
+    const btn = $("photosSaveBtn");
+    btn.disabled = true;
+    btn.textContent = "Сохраняем...";
+
+    try {
+      const fd = new FormData();
+      const layout = [];
+      let newIdx = 0;
+      state.editPhotos.forEach((item) => {
+        if (item.kind === "existing" && item.relPath) {
+          layout.push(`existing:${item.relPath}`);
+        } else if (item.kind === "new" && item.file) {
+          layout.push(`new:${newIdx}`);
+          fd.append("files", item.file);
+          newIdx += 1;
+        }
+      });
+      fd.append("layout_json", JSON.stringify(layout));
+
+      const res = await apiFetch(`/api/products/${encodeURIComponent(product.id)}/images`, {
+        method: "PATCH",
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        errBox.textContent = data.detail || "Ошибка сохранения фотографий";
+        errBox.classList.remove("hidden");
+        return;
+      }
+
+      const firstNew = state.editPhotos[0];
+      if (firstNew && firstNew.kind === "existing" && firstNew.relPath) {
+        product.image = firstNew.relPath;
+      }
+      product.images = state.editPhotos.map((item) =>
+        item.kind === "existing" ? item.relPath : item.relPath || product.image
+      );
+
+      closePhotosModal();
+      renderCatalog();
+      updatePublishBar(data.publish);
+      showToast("Фотографии сохранены, обновляем сайт...");
+    } catch (err) {
+      errBox.textContent = err.message || "Ошибка сети";
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Сохранить фото";
     }
   });
 
