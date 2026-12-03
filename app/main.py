@@ -460,7 +460,20 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     if STATIC_DIR.is_dir():
         @app.get("/")
         def serve_index() -> FileResponse:
-            return FileResponse(STATIC_DIR / "index.html")
+            return FileResponse(
+                STATIC_DIR / "index.html",
+                headers={
+                    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                    "Pragma": "no-cache",
+                },
+            )
+
+        @app.middleware("http")
+        async def _static_no_cache_middleware(request: Request, call_next):
+            response = await call_next(request)
+            if request.url.path.startswith("/static/"):
+                response.headers["Cache-Control"] = "no-cache, must-revalidate"
+            return response
 
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

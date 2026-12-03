@@ -184,6 +184,27 @@ def test_end_to_end_api_with_git_remote_and_generators(tmp_path: Path) -> None:
         assert updated_prod["image"] == updated_prod["images"][0]
         assert updated_prod["images"][1] == old_img
 
+        # Reorder existing photos back without uploading new files
+        reorder_res = client.patch(
+            f"/api/products/{pid}/images",
+            data={"layout_json": json.dumps([f"existing:{old_img}", f"existing:{updated_prod['image']}"])},
+        )
+        assert reorder_res.status_code == 202
+        assert app.state.coordinator.wait_until_idle(timeout=30)
+        reordered_prod = next(
+            item for item in client.get("/api/products").json()["products"] if item["id"] == pid
+        )
+        assert reordered_prod["image"] == old_img
+        assert len(reordered_prod["images"]) == 2
+
+        # Verify cache headers on index and static JS
+        idx_res = client.get("/")
+        assert idx_res.status_code == 200
+        assert "no-store" in idx_res.headers.get("cache-control", "")
+        js_res = client.get("/static/app.js")
+        assert js_res.status_code == 200
+        assert "no-cache" in js_res.headers.get("cache-control", "")
+
         # Filter check
         sold_list = client.get("/api/products?status=sold").json()
         assert len(sold_list["products"]) == 1

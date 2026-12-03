@@ -267,7 +267,9 @@
       } else {
         const placeholder = document.createElement("div");
         placeholder.style.cssText = "padding:12px;font-size:11px;color:#6B665F;text-align:center;margin-top:45%";
-        placeholder.textContent = (item.file && item.file.name) || "HEIC фото";
+        placeholder.textContent = item.loadingPreview
+          ? "Готовим фото..."
+          : (item.file && item.file.name) || "HEIC фото";
         tile.appendChild(placeholder);
       }
 
@@ -313,17 +315,26 @@
     });
   }
 
-  $("photoInput").addEventListener("change", async (e) => {
+  $("photoInput").addEventListener("change", (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = "";
-    for (const file of files) {
-      const previewUrl = await resolvePreviewUrl(file);
-      state.photos.push({
+    files.forEach((file) => {
+      const heic = isHeicFile(file);
+      const entry = {
         id: `${Date.now()}_${Math.random().toString(16).slice(2)}`,
         file,
-        previewUrl,
-      });
-    }
+        previewUrl: heic ? "" : URL.createObjectURL(file),
+        loadingPreview: heic,
+      };
+      state.photos.push(entry);
+      if (heic) {
+        resolvePreviewUrl(file).then((url) => {
+          entry.loadingPreview = false;
+          entry.previewUrl = url;
+          if (state.photos.includes(entry)) renderPhotoGrid();
+        });
+      }
+    });
     renderPhotoGrid();
   });
 
@@ -575,6 +586,11 @@
       const res = await apiFetch(`/api/products?${params.toString()}`);
       if (!res.ok) return;
       const data = await res.json();
+      state.products.forEach((p) => {
+        if (p._optimisticThumbUrl && p._optimisticThumbUrl.startsWith("blob:")) {
+          URL.revokeObjectURL(p._optimisticThumbUrl);
+        }
+      });
       state.products = data.products || [];
       state.counts = data.counts || { all: 0, in_stock: 0, sold: 0 };
       renderCatalog();
@@ -603,8 +619,8 @@
       .map((p) => {
         const rel = (p.image || "").replace(/^assets\//, "");
         const thumbRel = rel.replace(/\.webp$/i, "-400w.webp");
-        const imgUrl = rel ? `/site-assets/${encodeURIComponent(thumbRel)}` : "";
-        const fallbackUrl = rel ? `/site-assets/${encodeURIComponent(rel)}` : "";
+        const imgUrl = p._optimisticThumbUrl || (rel ? `/site-assets/${encodeURIComponent(thumbRel)}` : "");
+        const fallbackUrl = p._optimisticThumbUrl ? "" : rel ? `/site-assets/${encodeURIComponent(rel)}` : "";
         const stockBadge = p.inStock
           ? `<span class="status-pill in-stock">В наличии</span>`
           : `<span class="status-pill sold">Продано</span>`;
@@ -614,15 +630,16 @@
         const stockBtn = p.inStock
           ? `<button type="button" class="action-btn btn-sold" data-action="sold" data-id="${escapeHtml(p.id)}">Продано</button>`
           : `<button type="button" class="action-btn btn-restock" data-action="restock" data-id="${escapeHtml(p.id)}">Вернуть в наличие</button>`;
-        const photoCount = Array.isArray(p.images) && p.images.length ? p.images.length : p.image ? 1 : 0;
+        const basePhotoCount = Array.isArray(p.images) && p.images.length ? p.images.length : p.image ? 1 : 0;
+        const photoCount = p._optimisticPhotoCount ?? basePhotoCount;
 
         return `
           <article class="product-card ${p.inStock ? "" : "is-sold"}">
             <div class="product-top">
               ${
                 imgUrl
-                  ? `<img class="product-thumb" src="${imgUrl}" onerror="if(this.dataset.fb){this.onerror=null;this.src=this.dataset.fb;}" data-fb="${fallbackUrl}" alt="${escapeHtml(p.title)}" loading="lazy">`
-                  : `<div class="product-thumb"></div>`
+                  ? `<img class="product-thumb product-thumb--clickable" data-action="photos" data-id="${escapeHtml(p.id)}" src="${imgUrl}" onerror="if(this.dataset.fb){this.onerror=null;this.src=this.dataset.fb;}" data-fb="${fallbackUrl}" alt="${escapeHtml(p.title)}" title="Добавить или изменить фото" loading="lazy">`
+                  : `<div class="product-thumb product-thumb--clickable" data-action="photos" data-id="${escapeHtml(p.id)}" title="Добавить фото"></div>`
               }
               <div class="product-info">
                 <div>
@@ -638,7 +655,7 @@
             </div>
             <div class="product-actions">
               ${stockBtn}
-              <button type="button" class="action-btn" data-action="photos" data-id="${escapeHtml(p.id)}">Фото (${photoCount})</button>
+              <button type="button" class="action-btn btn-photos" data-action="photos" data-id="${escapeHtml(p.id)}">+ Фото (${photoCount})</button>
               <button type="button" class="action-btn" data-action="price" data-id="${escapeHtml(p.id)}">Изменить цену</button>
               <button type="button" class="action-btn btn-del" data-action="delete" data-id="${escapeHtml(p.id)}" aria-label="Удалить">Удалить</button>
             </div>
@@ -649,7 +666,7 @@
   }
 
   $("catalogList").addEventListener("click", async (e) => {
-    const btn = e.target.closest("button[data-action]");
+    const btn = e.target.closest("[data-action]");
     if (!btn) return;
     const action = btn.dataset.action;
     const id = btn.dataset.id;
@@ -775,7 +792,7 @@
   function closePhotosModal() {
     $("photosModal").classList.add("hidden");
     state.editPhotos.forEach((item) => {
-      if (item.kind === "new" && item.previewUrl) {
+      if (item.kind === "new" && item.previewUrl && !item._keepPreviewUrl) {
         URL.revokeObjectURL(item.previewUrl);
       }
     });
@@ -784,7 +801,28 @@
     $("photosError").classList.add("hidden");
   }
 
-  function openPhotosModal(product) {
+  async function openPhotosModal(product) {
+    if (product._photosPending) {
+      try {
+        const stRes = await apiFetch("/api/publish-status");
+        if (stRes.ok) {
+          const pub = await stRes.json();
+          updatePublishBar(pub);
+          if (pub.state === "updating") {
+            showToast("Фото этого товара сейчас публикуются (~15 сек), дождитесь завершения");
+            return;
+          }
+          await loadProducts();
+          const refreshed = state.products.find((p) => p.id === product.id);
+          if (!refreshed) return;
+          product = refreshed;
+        }
+      } catch {
+        showToast("Фото этого товара ещё обновляются, подождите...");
+        return;
+      }
+    }
+
     state.activePhotosProduct = product;
     $("photosModalProduct").textContent = product.title;
     $("photosError").classList.add("hidden");
@@ -813,18 +851,27 @@
     $("photosModal").classList.remove("hidden");
   }
 
-  $("editPhotoInput").addEventListener("change", async (e) => {
+  $("editPhotoInput").addEventListener("change", (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = "";
-    for (const file of files) {
-      const previewUrl = await resolvePreviewUrl(file);
-      state.editPhotos.push({
+    files.forEach((file) => {
+      const heic = isHeicFile(file);
+      const entry = {
         id: `new_${Date.now()}_${Math.random().toString(16).slice(2)}`,
         kind: "new",
         file,
-        previewUrl,
-      });
-    }
+        previewUrl: heic ? "" : URL.createObjectURL(file),
+        loadingPreview: heic,
+      };
+      state.editPhotos.push(entry);
+      if (heic) {
+        resolvePreviewUrl(file).then((url) => {
+          entry.loadingPreview = false;
+          entry.previewUrl = url;
+          if (state.editPhotos.includes(entry)) renderEditPhotoGrid();
+        });
+      }
+    });
     renderEditPhotoGrid();
   });
 
@@ -872,13 +919,16 @@
         return;
       }
 
-      const firstNew = state.editPhotos[0];
-      if (firstNew && firstNew.kind === "existing" && firstNew.relPath) {
-        product.image = firstNew.relPath;
+      product._photosPending = true;
+      product._optimisticPhotoCount = state.editPhotos.length;
+      const firstItem = state.editPhotos[0];
+      if (firstItem && firstItem.kind === "existing" && firstItem.relPath) {
+        product.image = firstItem.relPath;
+        product._optimisticThumbUrl = "";
+      } else if (firstItem && firstItem.kind === "new" && firstItem.previewUrl) {
+        firstItem._keepPreviewUrl = true;
+        product._optimisticThumbUrl = firstItem.previewUrl;
       }
-      product.images = state.editPhotos.map((item) =>
-        item.kind === "existing" ? item.relPath : item.relPath || product.image
-      );
 
       closePhotosModal();
       renderCatalog();
